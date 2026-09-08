@@ -37,6 +37,7 @@ interface FormValues {
   authorizationModelId?: string;
   modelSelectionMode?: 'pinned' | 'latest';
   authMethod?: 'none' | 'bearer' | 'oauth';
+  apiToken?: string;
 }
 
 export default function ConnectionPage() {
@@ -61,12 +62,13 @@ export default function ConnectionPage() {
     data: stores,
     isLoading: storesLoading,
     error: storesError,
-  } = useStores(discoveredUrl || undefined);
+  } = useStores(discoveredUrl || undefined, formValues.apiToken);
 
   // Auto-discover models when store is selected
   const { data: discoveredModels, isLoading: modelsLoading } = useDiscoverModels(
     formValues.openfgaApiUrl,
-    formValues.storeId
+    formValues.storeId,
+    formValues.apiToken
   );
 
   // Helper to count total relations in a model
@@ -87,8 +89,14 @@ export default function ConnectionPage() {
       await form.validateFields(['openfgaApiUrl']);
       setConnectionError(null);
       const url = form.getFieldValue('openfgaApiUrl');
+      const apiToken = form.getFieldValue('apiToken');
       // Save values before moving to next step
-      setFormValues((prev) => ({ ...prev, openfgaApiUrl: url }));
+      setFormValues((prev) => ({
+        ...prev,
+        openfgaApiUrl: url,
+        apiToken: apiToken || undefined,
+        authMethod: apiToken ? 'bearer' : 'none',
+      }));
       setDiscoveredUrl(url);
 
       // Wait a moment for stores to load
@@ -147,6 +155,7 @@ export default function ConnectionPage() {
       authorizationModelId: formValues.authorizationModelId || undefined,
       modelSelectionMode: formValues.modelSelectionMode || 'latest',
       authMethod: formValues.authMethod || 'none',
+      apiToken: formValues.apiToken,
     });
     connect(profileId);
     message.success('Connected successfully!');
@@ -248,6 +257,14 @@ export default function ConnectionPage() {
                 extra="Example: http://localhost:8080 or https://api.openfga.example.com"
               >
                 <Input placeholder="http://localhost:8080" prefix={<ApiOutlined />} size="large" />
+              </Form.Item>
+
+              <Form.Item
+                name="apiToken"
+                label="Bearer Token (optional)"
+                extra="Only needed if the OpenFGA server requires authentication"
+              >
+                <Input.Password placeholder="Leave blank if no auth is required" size="large" />
               </Form.Item>
 
               {connectionError && (

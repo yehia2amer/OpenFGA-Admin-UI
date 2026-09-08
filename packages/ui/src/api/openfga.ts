@@ -25,6 +25,7 @@ function useApiHeaders() {
     'Content-Type': 'application/json',
     'x-openfga-url': profile?.openfgaApiUrl || '',
     'x-openfga-store-id': profile?.storeId || '',
+    ...(profile?.apiToken ? { Authorization: `Bearer ${profile.apiToken}` } : {}),
   };
 }
 
@@ -55,15 +56,18 @@ async function apiFetch<T>(
 
 // Discover stores from an OpenFGA URL (used during connection setup)
 // This goes through the gateway to avoid CORS issues
-export function useStores(openfgaUrl?: string) {
+export function useStores(openfgaUrl?: string, apiToken?: string) {
   return useQuery({
-    queryKey: ['discover-stores', openfgaUrl],
+    queryKey: ['discover-stores', openfgaUrl, apiToken],
     queryFn: async () => {
       const response = await fetch(
         `${GATEWAY_URL}/api/console/discover-stores?url=${encodeURIComponent(openfgaUrl!)}`,
         {
           method: 'GET',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(apiToken ? { Authorization: `Bearer ${apiToken}` } : {}),
+          },
         }
       );
       if (!response.ok) {
@@ -79,15 +83,18 @@ export function useStores(openfgaUrl?: string) {
 }
 
 // Discover authorization models for a store (used during connection setup)
-export function useDiscoverModels(openfgaUrl?: string, storeId?: string) {
+export function useDiscoverModels(openfgaUrl?: string, storeId?: string, apiToken?: string) {
   return useQuery({
-    queryKey: ['discover-models', openfgaUrl, storeId],
+    queryKey: ['discover-models', openfgaUrl, storeId, apiToken],
     queryFn: async () => {
       const response = await fetch(
         `${GATEWAY_URL}/api/console/discover-models?url=${encodeURIComponent(openfgaUrl!)}&storeId=${encodeURIComponent(storeId!)}`,
         {
           method: 'GET',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(apiToken ? { Authorization: `Bearer ${apiToken}` } : {}),
+          },
         }
       );
       if (!response.ok) {
