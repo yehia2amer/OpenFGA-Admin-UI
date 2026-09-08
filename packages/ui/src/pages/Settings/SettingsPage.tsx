@@ -22,6 +22,7 @@ import {
   Card,
   Descriptions,
   Divider,
+  Input,
   Radio,
   Select,
   Space,
@@ -54,6 +55,7 @@ export default function SettingsPage() {
   const [configPath, setConfigPath] = useState<ConfigPathInfo | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  const [apiToken, setApiToken] = useState(profile?.apiToken || '');
 
   const {
     data: models,
@@ -73,6 +75,7 @@ export default function SettingsPage() {
     if (profile) {
       setModelSelectionMode(profile.modelSelectionMode || 'latest');
       setSelectedModelId(profile.authorizationModelId);
+      setApiToken(profile.apiToken || '');
     }
   }, [profile]);
 
@@ -89,6 +92,8 @@ export default function SettingsPage() {
     updateProfile(profile.id, {
       modelSelectionMode,
       authorizationModelId: modelSelectionMode === 'pinned' ? selectedModelId : undefined,
+      apiToken: apiToken || undefined,
+      authMethod: apiToken ? 'bearer' : 'none',
     });
 
     message.success('Settings saved successfully!');
@@ -186,6 +191,24 @@ export default function SettingsPage() {
             {dayjs(profile.updatedAt).fromNow()}
           </Descriptions.Item>
         </Descriptions>
+
+        <Divider />
+
+        <div>
+          <Text strong style={{ display: 'block', marginBottom: 8 }}>
+            Bearer Token
+          </Text>
+          <Input.Password
+            value={apiToken}
+            onChange={(e) => setApiToken(e.target.value)}
+            placeholder="Leave blank if the OpenFGA server doesn't require auth"
+            style={{ maxWidth: 500 }}
+          />
+          <Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0, fontSize: 12 }}>
+            Sent as an <Text code>Authorization: Bearer</Text> header on every request to this
+            store. Click "Save Settings" below to apply changes.
+          </Paragraph>
+        </div>
       </Card>
 
       {/* Authorization Model Selection */}
