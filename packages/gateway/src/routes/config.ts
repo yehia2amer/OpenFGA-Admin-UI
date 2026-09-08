@@ -14,6 +14,7 @@ const connectionProfileSchema = z.object({
   authorizationModelId: z.string().optional(),
   modelSelectionMode: z.enum(['pinned', 'latest']),
   authMethod: z.enum(['none', 'bearer', 'oauth']),
+  apiToken: z.string().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
