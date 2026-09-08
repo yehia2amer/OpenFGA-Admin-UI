@@ -465,11 +465,16 @@ export function useTestConnection() {
       openfgaApiUrl: string;
       storeId: string;
       authorizationModelId?: string;
+      apiToken?: string;
     }) => {
+      const { apiToken, ...body } = params;
       const response = await fetch(`${GATEWAY_URL}/api/console/test-connection`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(params),
+        headers: {
+          'Content-Type': 'application/json',
+          ...(apiToken ? { Authorization: `Bearer ${apiToken}` } : {}),
+        },
+        body: JSON.stringify(body),
       });
 
       if (!response.ok) {

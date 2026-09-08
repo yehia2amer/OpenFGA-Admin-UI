@@ -57,7 +57,7 @@ interface ConnectionState {
   addRecentItem: (item: { type: 'tuple' | 'object' | 'user'; value: string }) => void;
 
   // Connection test
-  testConnection: (url: string) => Promise<boolean>;
+  testConnection: (url: string, apiToken?: string) => Promise<boolean>;
 
   // Sync with gateway
   syncFromGateway: () => Promise<void>;
@@ -194,10 +194,11 @@ export const useConnectionStore = create<ConnectionState>()(
         get().syncToGateway();
       },
 
-      testConnection: async (url: string) => {
+      testConnection: async (url: string, apiToken?: string) => {
         try {
           const response = await fetch(`${url}/stores`, {
             method: 'GET',
+            headers: apiToken ? { Authorization: `Bearer ${apiToken}` } : undefined,
             signal: AbortSignal.timeout(5000),
           });
           return response.ok;

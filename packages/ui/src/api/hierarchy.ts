@@ -24,6 +24,7 @@ function useApiHeaders() {
     'x-openfga-url': profile?.openfgaApiUrl || '',
     'x-openfga-store-id': profile?.storeId || '',
     'x-openfga-model-id': profile?.authorizationModelId || '',
+    ...(profile?.apiToken ? { Authorization: `Bearer ${profile.apiToken}` } : {}),
   };
 }
 
