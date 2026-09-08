@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { serveStatic } from 'hono/bun';
 import { cors } from 'hono/cors';
 import { logger as honoLogger } from 'hono/logger';
 import { config } from './config';
@@ -73,6 +74,12 @@ app.route('/api/openfga', proxyRoutes);
 app.get('/metrics', (c) => {
   return c.json(getMetrics());
 });
+
+// Serve the built UI static assets, with SPA fallback to index.html
+if (config.nodeEnv === 'production') {
+  app.use('/*', serveStatic({ root: './public' }));
+  app.get('*', serveStatic({ path: './public/index.html' }));
+}
 
 // Start server
 logger.info(`Gateway running on http://localhost:${config.port}`);
