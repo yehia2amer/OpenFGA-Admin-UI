@@ -12,7 +12,15 @@ import type {
   TupleKey,
 } from '@openfga-admin/shared';
 import { useConnectionStore } from '@store/connectionStore';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  buildWriteBody,
+  orphanReason,
+  planTupleUpdate,
+  type ReadPage,
+  scanTuples,
+  type TupleSearch,
+} from '@utils/tuples';
 
 const GATEWAY_URL = import.meta.env.VITE_GATEWAY_URL || '';
 
@@ -209,8 +217,7 @@ export function useTuples(params: ReadTuplesParams = {}) {
       const body: Record<string, unknown> = {};
 
       // OpenFGA Read API REQUIRES the 'object' field (at minimum the type like "document:")
-      // if tuple_key is provided. We can only use server-side filtering when object is specified.
-      // For user-only or relation-only filtering, we must filter client-side.
+      // if tuple_key is provided. Typed searches live in useTypeTuples / useUserTuples.
       if (params.tupleKey?.object) {
         const tupleKey: Partial<TupleKey> = {
           object: params.tupleKey.object,
@@ -237,33 +244,130 @@ export function useTuples(params: ReadTuplesParams = {}) {
         }
       );
 
-      // Client-side filtering for user and relation when object is not specified
-      // This is necessary because OpenFGA Read API requires object for server-side filtering
-      if (!params.tupleKey?.object && (params.tupleKey?.user || params.tupleKey?.relation)) {
-        let filteredTuples = response.tuples;
-
-        if (params.tupleKey?.user) {
-          const userFilter = params.tupleKey.user.toLowerCase();
-          filteredTuples = filteredTuples.filter((t) =>
-            t.key.user.toLowerCase().includes(userFilter)
-          );
-        }
-        if (params.tupleKey?.relation) {
-          const relationFilter = params.tupleKey.relation.toLowerCase();
-          filteredTuples = filteredTuples.filter((t) =>
-            t.key.relation.toLowerCase().includes(relationFilter)
-          );
-        }
-
-        return {
-          ...response,
-          tuples: filteredTuples,
-        };
-      }
-
       return response;
     },
     enabled: !!profile?.storeId,
+  });
+}
+
+const TYPE_PAGE_TARGET = 50;
+const TYPE_MAX_SCAN = 5000;
+const USER_MAX_SCAN = 10000;
+const USER_CONCURRENCY = 4;
+
+function useReadPage() {
+  const headers = useApiHeaders();
+  const { getActiveProfile } = useConnectionStore();
+  const profile = getActiveProfile();
+  return (body: Record<string, unknown>) =>
+    apiFetch<ReadPage>(`/api/openfga/stores/${profile?.storeId}/read`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    });
+}
+
+/**
+ * Tuples of one object type, appended page by page. Filters run on the server when the
+ * Read API allows it (full object, or object type + user); otherwise pages are scanned
+ * until a page of matches is found and `scanned` tells how much was looked at.
+ */
+export function useTypeTuples(
+  search: TupleSearch,
+  model: AuthorizationModel | undefined,
+  showOrphans: boolean
+) {
+  const readPage = useReadPage();
+  const { getActiveProfile } = useConnectionStore();
+  const profile = getActiveProfile();
+
+  const query = useInfiniteQuery({
+    queryKey: ['tuples', profile?.storeId, 'type', search, model?.id, showOrphans],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
+      scanTuples(readPage, search, {
+        target: TYPE_PAGE_TARGET,
+        maxScan: TYPE_MAX_SCAN,
+        token: pageParam,
+        isValid: (t) => !!model && !orphanReason(t, model),
+        includeOrphans: showOrphans,
+      }),
+    getNextPageParam: (last) => last.next,
+    // wait for the model so orphans are never shown for a moment
+    enabled: !!profile?.storeId && !!search.type && !!model,
+  });
+
+  const pages = query.data?.pages ?? [];
+  return {
+    ...query,
+    tuples: pages.flatMap((p) => p.tuples),
+    scanned: pages.reduce((sum, p) => sum + p.scanned, 0),
+    orphans: pages.reduce((sum, p) => sum + p.orphans, 0),
+  };
+}
+
+export interface UserTupleGroup {
+  type: string;
+  tuples: Tuple[];
+  error?: string;
+  truncated: boolean;
+  orphans: number;
+}
+
+/** Every tuple of one subject, one Read per object type of the model. */
+export function useUserTuples(
+  user: string,
+  types: string[],
+  model: AuthorizationModel | undefined,
+  showOrphans: boolean
+) {
+  const readPage = useReadPage();
+  const { getActiveProfile } = useConnectionStore();
+  const profile = getActiveProfile();
+
+  return useQuery({
+    queryKey: ['tuples', profile?.storeId, 'user', user, types, model?.id, showOrphans],
+    queryFn: async (): Promise<UserTupleGroup[]> => {
+      const groups: UserTupleGroup[] = [];
+      for (let i = 0; i < types.length; i += USER_CONCURRENCY) {
+        const chunk = types.slice(i, i + USER_CONCURRENCY);
+        const settled = await Promise.allSettled(
+          chunk.map((type) =>
+            scanTuples(
+              readPage,
+              { type, user },
+              {
+                target: Infinity,
+                maxScan: USER_MAX_SCAN,
+                isValid: (t) => !!model && !orphanReason(t, model),
+                includeOrphans: showOrphans,
+              }
+            )
+          )
+        );
+        settled.forEach((res, idx) => {
+          const type = chunk[idx];
+          if (res.status === 'fulfilled') {
+            groups.push({
+              type,
+              tuples: res.value.tuples,
+              truncated: !!res.value.next,
+              orphans: res.value.orphans,
+            });
+          } else {
+            groups.push({
+              type,
+              tuples: [],
+              truncated: false,
+              orphans: 0,
+              error: (res.reason as Error).message,
+            });
+          }
+        });
+      }
+      return groups.filter((g) => g.tuples.length > 0 || g.orphans > 0 || g.error);
+    },
+    enabled: !!profile?.storeId && !!user && types.length > 0 && !!model,
   });
 }
 
@@ -295,6 +399,54 @@ export function useWriteTuples() {
       });
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['tuples', profile?.storeId] });
+      queryClient.invalidateQueries({ queryKey: ['changes', profile?.storeId] });
+    },
+  });
+}
+
+interface UpdateTupleParams {
+  oldKey: TupleKey;
+  newKey: TupleKey;
+}
+
+/** Edit = delete + write. See planTupleUpdate for why it can take two requests. */
+export function useUpdateTuple() {
+  const queryClient = useQueryClient();
+  const headers = useApiHeaders();
+  const { getActiveProfile } = useConnectionStore();
+  const profile = getActiveProfile();
+  const { data: model } = useAuthorizationModel();
+
+  return useMutation({
+    mutationFn: async ({ oldKey, newKey }: UpdateTupleParams) => {
+      const write = (step: Parameters<typeof buildWriteBody>[0]) =>
+        apiFetch<Record<string, never>>(`/api/openfga/stores/${profile?.storeId}/write`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(buildWriteBody(step, model?.id)),
+        });
+
+      const steps = planTupleUpdate(oldKey, newKey);
+      for (let i = 0; i < steps.length; i++) {
+        try {
+          await write(steps[i]);
+        } catch (error) {
+          const reason = (error as Error).message;
+          if (i === 0) throw error;
+          // The old tuple is already deleted: put it back.
+          try {
+            await write({ writes: [oldKey] });
+          } catch {
+            throw new Error(
+              `${reason}. The old tuple was deleted and could not be restored, add it again: ${JSON.stringify(oldKey)}`
+            );
+          }
+          throw new Error(`${reason} (the original tuple was restored)`);
+        }
+      }
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['tuples', profile?.storeId] });
       queryClient.invalidateQueries({ queryKey: ['changes', profile?.storeId] });
     },
